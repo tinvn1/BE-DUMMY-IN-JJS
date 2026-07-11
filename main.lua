@@ -6,11 +6,10 @@ end
 
 local Owners = _G.BunkerOwners
 
--- Kiểm tra xem có phải nick chính (Owner) không
+-- Kiểm tra whitelist tài khoản chính
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 
--- Kiểm tra an toàn bằng cả Tên viết liền (Name) và Tên hiển thị (DisplayName)
 if Owners[LocalPlayer.Name] or Owners[LocalPlayer.DisplayName] then
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Delta AI System",
@@ -20,17 +19,18 @@ if Owners[LocalPlayer.Name] or Owners[LocalPlayer.DisplayName] then
     return
 end
 
--- Tọa độ hầm và cấu hình mặc định
+-- Tọa độ đích dưới hầm và cấu hình di chuyển
 local targetPosition = Vector3.new(136.724731, -62.792057, -207.299347)
 local NEW_WALKSPEED = 40
 local ARRIVAL_DISTANCE = 5
-local LOOP_DELAY = 5 -- Giảm xuống 5 giây để check và ép di chuyển nhanh hơn
+local LOOP_DELAY = 4 -- Quét vị trí nhanh hơn để sửa lỗi đứng im
 
 local PathfindingService = game:GetService("PathfindingService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 
+-- Tối ưu thông số để lách qua các khe hẹp quanh lối vào hầm trong JJS
 local pathParameters = {
-    AgentRadius = 2, -- Tăng nhẹ để tránh kẹt chân tường hầm    
+    AgentRadius = 2.2,    -- Kích thước vừa vặn để không bị vướng gờ đá lối xuống hầm
     AgentHeight = 5,
     AgentCanJump = true,  
 }
@@ -50,27 +50,27 @@ local function forceToBunker()
     
     local currentDistance = (rootPart.Position - targetPosition).Magnitude
     
-    -- Nếu chưa đến hầm, bắt đầu ép di chuyển
     if currentDistance > ARRIVAL_DISTANCE then
         isMoving = true
         humanoid.WalkSpeed = NEW_WALKSPEED
         
-        -- Tính toán đường đi
+        -- Tạo đường đi và tính toán lại
         local path = PathfindingService:CreatePath(pathParameters)
         path:ComputeAsync(rootPart.Position, targetPosition)
         
-        -- Nếu tìm đường bằng AI thất bại, bật chế độ ép chạy thẳng (Brute Force) để không bị đứng im
+        -- Nếu AI báo lỗi tính đường (do đứng góc kẹt lối vào hầm), ép chạy thẳng và nhảy vọt lên
         if path.Status ~= Enum.PathStatus.Success then
-            warn("AI loi duong di, dang ep di chuyen thang huong ham!")
+            warn("Path blocked or failed! Forcing direct movement to fix pathfinding grid.")
             humanoid:MoveTo(targetPosition)
-            task.wait(1)
+            humanoid.Jump = true
+            task.wait(0.5)
             isMoving = false
             return
         end
         
         local waypoints = path:GetWaypoints()
         
-        -- Vòng lặp nhảy liên tục + Phá kẹt cứng
+        -- Luồng Parkour JJS & Chống kẹt góc/gờ đá lối vào hầm
         task.spawn(function()
             local lastPosition = rootPart.Position
             local stuckCheckTime = 0
@@ -79,24 +79,26 @@ local function forceToBunker()
                 local dist = (rootPart.Position - targetPosition).Magnitude
                 if dist <= ARRIVAL_DISTANCE then break end
                 
-                -- Spam nút Nhảy để kích hoạt Parkour của game Jujutsu Shenanigans
+                -- Kích hoạt cơ chế nhảy liên tục của JJS
                 VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
                 task.wait(0.05)
                 VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
                 
-                -- Check xem acc có bị đứng im một chỗ không
                 local currentPos = rootPart.Position
                 local distanceMoved = (currentPos - lastPosition).Magnitude
                 
-                if distanceMoved < 0.5 then
+                -- Phát hiện nếu bị khựng lại do vướng gờ đá hoặc thành hầm
+                if distanceMoved < 0.7 then
                     stuckCheckTime = stuckCheckTime + 0.05
-                    -- Nếu đứng im quá 0.3 giây, tự động hất văng ra ngoài để chạy tiếp
-                    if stuckCheckTime >= 0.3 then
+                    if stuckCheckTime >= 0.25 then
                         humanoid.Jump = true
-                        rootPart.Velocity = rootPart.CFrame.LookVector * -15 + Vector3.new(math.random(-10,10), 35, math.random(-10,10))
+                        -- Lực đẩy nhảy vọt qua chướng ngại vật kết hợp dạt nhẹ ra
+                        rootPart.Velocity = rootPart.CFrame.LookVector * -12 + Vector3.new(math.random(-8, 8), 38, math.random(-8, 8))
                         task.wait(0.1)
+                        -- Xoay thẳng góc nhìn về phía hầm để đồng bộ hướng chạy mới
                         rootPart.CFrame = CFrame.new(rootPart.Position, Vector3.new(targetPosition.X, rootPart.Position.Y, targetPosition.Z))
                         stuckCheckTime = 0
+                        break -- Thoát vòng lặp hiện tại để ép AI tính lại đường từ vị trí mới
                     end
                 else
                     stuckCheckTime = 0
@@ -105,27 +107,28 @@ local function forceToBunker()
             end
         end)
         
-        -- Di chuyển qua từng điểm nút
+        -- Thực hiện di chuyển qua các nút tọa độ
         for _, waypoint in ipairs(waypoints) do
-            if humanoid.Health <= 0 or not character.Parent then break end
+            if humanoid.Health <= 0 or not character.Parent or not isMoving then break end
+            
             if humanoid.WalkSpeed ~= NEW_WALKSPEED then
                 humanoid.WalkSpeed = NEW_WALKSPEED
             end
+            
             humanoid:MoveTo(waypoint.Position)
             
-            -- Nếu điểm tiếp theo quá xa, không bắt acc phải đợi quá lâu
             local nodeDist = (rootPart.Position - waypoint.Position).Magnitude
-            if nodeDist > 10 then
-                humanoid.MoveToFinished:Wait(0.15)
+            if nodeDist > 8 then
+                humanoid.MoveToFinished:Wait(0.12)
             else
-                humanoid.MoveToFinished:Wait(0.3)
+                humanoid.MoveToFinished:Wait(0.25)
             end
         end
         isMoving = false
     end
 end
 
--- Vòng lặp chạy liên tục kiểm tra vị trí acc clone
+-- Vòng lặp Core hồi sinh và kiểm tra liên tục
 task.spawn(function()
     while true do
         pcall(forceToBunker)
@@ -135,7 +138,7 @@ end)
 
 LocalPlayer.CharacterAdded:Connect(function(newCharacter)
     isMoving = false
-    task.wait(1.5)
+    task.wait(1.2)
     pcall(forceToBunker)
 end)
 
@@ -143,6 +146,6 @@ task.spawn(pcall, forceToBunker)
 
 game:GetService("StarterGui"):SetCore("SendNotification", {
     Title = "JJS Parkour Script",
-    Text = "AI On/Off Engine loaded successfully!",
+    Text = "Bunker path optimization applied!",
     Duration = 3
 })
