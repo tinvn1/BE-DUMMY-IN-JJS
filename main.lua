@@ -21,7 +21,7 @@ end
 
 -- Hardcoded parameters for the bunker challenge
 local targetPosition = Vector3.new(136.724731, -62.792057, -207.299347)
-local NEW_WALKSPEED = 40
+local NEW_WALKSPEED = 30
 local ARRIVAL_DISTANCE = 4
 local LOOP_DELAY = 10
 
